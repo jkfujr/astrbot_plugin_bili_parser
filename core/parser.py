@@ -13,6 +13,14 @@ from astrbot.api import logger
 from ..utils import normalize_video_id
 
 
+# B 站分享短链的官方域名族：b23.tv 以及 bili22.cn / bili23.cn / bili33.cn / bili2233.cn 等
+# 系列域名（数字位长度不固定，B站会随时新增，故用 bili<num>.cn 通配）。
+SHORT_LINK_HOST_PATTERN = r"(?:b23\.tv|bili\d{2,4}\.cn)"
+SHORT_LINK_DEFAULT_HOST = "b23.tv"
+# 短链编码：仅字母数字，避免把路径穿越或查询串当作编码
+SHORT_LINK_CODE_PATTERN = r"[0-9a-zA-Z]+"
+
+
 class Link:
     def __init__(self, type_: str, id_: str, params: Optional[Dict[str, str]] = None):
         self.type = type_
@@ -158,21 +166,21 @@ class BiliLinkParser:
             patterns.append({"pattern": re.compile(pattern, re.I), "type": "AudioMenu"})
 
         if self.config.get("short_link", {}).get("enable", True):
+            # 捕获组 1 为分享域名，捕获组 2 为短链编码；域名会随 Link 一起传递，
+            # 以便按用户实际使用的域名（如 bili2233.cn）发起跳转请求。
             patterns.append({
                 "pattern": re.compile(
                     short_prefix
-                    + r'b23\.tv(?:\\)?\/([0-9a-zA-Z]+)(?![a-zA-Z0-9])',
+                    + r'(?<![0-9a-zA-Z.\-])('
+                    + SHORT_LINK_HOST_PATTERN
+                    + r')(?:\\)?\/('
+                    + SHORT_LINK_CODE_PATTERN
+                    + r')(?![a-zA-Z0-9])',
                     re.I,
                 ),
                 "type": "Short",
-            })
-            patterns.append({
-                "pattern": re.compile(
-                    short_prefix
-                    + r'bili(?:22|23|33)\.cn\/([0-9a-zA-Z]+)(?![a-zA-Z0-9])',
-                    re.I,
-                ),
-                "type": "Short",
+                "host_group": 1,
+                "id_group": 2,
             })
 
         return patterns
@@ -200,6 +208,9 @@ class BiliLinkParser:
         return normalize_video_id(link.id)
 
     def _link_identity(self, link: Link):
+        if link.type == "Short":
+            # 同一短链编码在 b23.tv / bili2233.cn 等域名下指向同一资源，域名不参与去重。
+            return (link.type, link.id)
         params = tuple(sorted(link.params.items()))
         if link.type in ("Video", "VideoComment"):
             return (link.type, self._video_identity(link), params)
@@ -231,8 +242,15 @@ class BiliLinkParser:
             results.extend(comment_links)
 
         for item in patterns:
+            id_group = item.get("id_group", 1)
+            host_group = item.get("host_group")
             for match in item["pattern"].finditer(scan_content):
-                results.append(Link(item["type"], match.group(1)))
+                params = None
+                if host_group:
+                    host = match.group(host_group)
+                    if host:
+                        params = {"host": host.lower()}
+                results.append(Link(item["type"], match.group(id_group), params))
 
         return self._deduplicate_links(results)
 
@@ -359,7 +377,8 @@ class BiliLinkParser:
 
         async def process_link(link: Link) -> List[Link]:
             if link.type == "Short":
-                redirect = await api_client.get_short_redir_url(link.id)
+                host = link.params.get("host", "") if link.params else ""
+                redirect = await api_client.get_short_redir_url(link.id, host)
                 if redirect and redirect.redirected:
                     resolved = self._extract_content_links(
                         redirect.final_url,
@@ -370,11 +389,13 @@ class BiliLinkParser:
                     if resolved:
                         return resolved
                     logger.warning(
-                        f"[BiliParser] 短链接 {link.id} 跳转到不可解析地址: "
-                        f"{redirect.final_url} (HTTP {redirect.status})"
+                        f"[BiliParser] 短链接 {host or SHORT_LINK_DEFAULT_HOST}/{link.id} "
+                        f"跳转到不可解析地址: {redirect.final_url} (HTTP {redirect.status})"
                     )
                     return []
-                logger.warning(f"[BiliParser] 短链接 {link.id} 未能完成有效跳转")
+                logger.warning(
+                    f"[BiliParser] 短链接 {host or SHORT_LINK_DEFAULT_HOST}/{link.id} 未能完成有效跳转"
+                )
                 return []
             return [link]
 

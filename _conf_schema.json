@@ -26,7 +26,7 @@
         "description": "多结果分隔符",
         "hint": "多个链接解析结果之间的分隔文本",
         "type": "string",
-        "default": "------"
+        "default": "\n------\n"
       },
       "user_agent": {
         "description": "请求 User-Agent",
@@ -324,11 +324,11 @@
   "short_link": {
     "type": "object",
     "description": "短链接解析",
-    "hint": "控制 b23.tv 等 B 站短链接的自动跳转解析",
+    "hint": "控制 b23.tv、bili2233.cn 等 B 站分享短链的自动跳转解析",
     "items": {
       "enable": {
         "description": "启用解析",
-        "hint": "是否自动解析并跟随 b23.tv 短链接，获取真实链接后再进行内容解析",
+        "hint": "是否自动解析并跟随 b23.tv、bili2233.cn、bili22.cn、bili23.cn、bili33.cn 等分享短链，获取真实链接后再进行内容解析",
         "type": "bool",
         "default": true
       }

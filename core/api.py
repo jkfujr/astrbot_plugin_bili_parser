@@ -33,6 +33,12 @@ OPUS_FEATURES = "itemOpusStyle,opusBigCover,onlyfansVote,endFooterHidden,decorat
 OPUS_DEVICE_REQ_JSON = '{"platform":"web","device":"pc"}'
 OPUS_WEB_REQ_JSON = '{"spm_id":"333.1368"}'
 
+# B 站分享短链：b23.tv 与 bili2233.cn 等 bili<num>.cn 系列共享同一套短链编码。
+# 只看白名单域名，避免把消息里的任意域名拿来发起请求。
+SHORT_LINK_DEFAULT_HOST = "b23.tv"
+SHORT_LINK_HOST_RE = re.compile(r"^(?:b23\.tv|bili\d{2,4}\.cn)$", re.I)
+SHORT_LINK_CODE_RE = re.compile(r"^[0-9a-zA-Z]+$")
+
 # Wbi mixin key 混淆索引表（源自 bilibili-api-collect 逆向）
 _WBI_SHUFFLE_TABLE = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
@@ -590,22 +596,62 @@ class BiliAPIClient:
         url = f"https://www.bilibili.com/audio/music-service-c/web/menu/info?sid={id_str}"
         return await self._get(url)
 
-    async def get_short_redir_url(self, short_id: str) -> Optional[RedirectResult]:
-        """获取短链接跳转真实地址"""
-        url = f"https://b23.tv/{short_id}"
-        try:
-            result = await self._request_url(
-                "GET",
-                url,
-                headers=self._build_headers(use_cookie=False),
-                allow_redirects=True,
+    def _normalize_short_link_host(self, host: Optional[str]) -> str:
+        """把用户消息里的域名规整为白名单内的分享域名，非法时回退 b23.tv。"""
+        candidate = (host or "").strip().lower()
+        if candidate.startswith(("http://", "https://")):
+            candidate = candidate.split("//", 1)[1]
+        elif candidate.startswith("//"):
+            candidate = candidate[2:]
+        candidate = candidate.split("/", 1)[0].split("?", 1)[0]
+        if candidate.startswith("www."):
+            candidate = candidate[4:]
+
+        if not candidate:
+            return SHORT_LINK_DEFAULT_HOST
+        if not SHORT_LINK_HOST_RE.match(candidate):
+            logger.warning(
+                f"[BiliParser] 未知短链接域名 {host!r}，回退 {SHORT_LINK_DEFAULT_HOST}"
             )
-            if not result.redirected and not 200 <= result.status < 400:
-                logger.warning(
-                    f"[BiliParser] 短链接解析失败 {url}: HTTP {result.status}，未发生跳转"
-                )
-                return None
-            return result
-        except BiliNetworkError as e:
-            logger.warning(f"[BiliParser] 短链接解析失败 {url}: {e}")
+            return SHORT_LINK_DEFAULT_HOST
+        return candidate
+
+    async def get_short_redir_url(
+        self,
+        short_id: str,
+        host: Optional[str] = None,
+    ) -> Optional[RedirectResult]:
+        """获取短链接跳转真实地址。
+
+        支持 b23.tv 及 bili22.cn / bili23.cn / bili33.cn / bili2233.cn 等分享域名：
+        优先使用调用方给出的域名，失败时回退到 b23.tv（短链编码在这些域名间通用）。
+        """
+        if not short_id or not SHORT_LINK_CODE_RE.match(short_id):
+            logger.warning(f"[BiliParser] 非法短链接编码: {short_id!r}")
             return None
+
+        candidates = [self._normalize_short_link_host(host)]
+        if SHORT_LINK_DEFAULT_HOST not in candidates:
+            candidates.append(SHORT_LINK_DEFAULT_HOST)
+
+        for candidate in candidates:
+            url = f"https://{candidate}/{short_id}"
+            try:
+                result = await self._request_url(
+                    "GET",
+                    url,
+                    headers=self._build_headers(use_cookie=False),
+                    allow_redirects=True,
+                )
+            except BiliNetworkError as e:
+                logger.warning(f"[BiliParser] 短链接解析失败 {url}: {e}")
+                continue
+
+            if result.redirected or 200 <= result.status < 400:
+                return result
+
+            logger.warning(
+                f"[BiliParser] 短链接解析失败 {url}: HTTP {result.status}，未发生跳转"
+            )
+
+        return None

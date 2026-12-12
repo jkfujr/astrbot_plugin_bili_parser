@@ -21,7 +21,7 @@ from .utils.remote_image import enable_remote_image_delivery
 TEMPLATE_RENDER_ERROR_TEXT = "[模板解析失败] 请检查插件回复模板配置。"
 
 
-@register("astrbot_plugin_bili_parser", "BiliParser", "Bilibili Link Parser Plugin", "0.0.3", "https://github.com/jkfujr/astrbot_plugin_bili_parser")
+@register("astrbot_plugin_bili_parser", "BiliParser", "Bilibili Link Parser Plugin", "0.0.4", "https://github.com/jkfujr/astrbot_plugin_bili_parser")
 class BiliParser(Star):
     def __init__(self, context: Context, config: Dict[str, Any]):
         super().__init__(context)
@@ -386,6 +386,26 @@ class BiliParser(Star):
 
         return chain
 
+    async def _process_link(self, link, debug: bool) -> Optional[str]:
+        """抓取并渲染单个链接；异常只影响该条链接，返回 None 表示不产出结果。"""
+        try:
+            data, error_text = await self._fetch_link_data(link, debug)
+            if error_text:
+                return error_text
+            if not data:
+                return None
+            return self._render_link(link, data)
+        except Exception as e:
+            logger.error(f"[BiliParser] 处理 {link.type} {link.id} 时异常: {e}\n{traceback.format_exc()}")
+            return None
+
+    def _join_results(self, results: list[str]) -> str:
+        """拼接多条解析结果；兼容旧版不带换行的分隔符，避免结果之间粘连。"""
+        delimiter = self.config.get("basic", {}).get("custom_delimiter", "\n------\n")
+        if len(results) > 1 and isinstance(delimiter, str) and delimiter and "\n" not in delimiter:
+            delimiter = f"\n{delimiter}\n"
+        return (delimiter or "").join(results)
+
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_message(self, event: AstrMessageEvent):
         debug = self.config.get("basic", {}).get("debug_mode", False)
@@ -393,25 +413,14 @@ class BiliParser(Star):
         if not links:
             return
 
-        results = []
-        for link in links:
-            try:
-                data, error_text = await self._fetch_link_data(link, debug)
-                if error_text:
-                    results.append(error_text)
-                    continue
-                if not data:
-                    continue
-
-                rendered = self._render_link(link, data)
-                if rendered is not None:
-                    results.append(rendered)
-            except Exception as e:
-                logger.error(f"[BiliParser] 处理 {link.type} {link.id} 时异常: {e}\n{traceback.format_exc()}")
+        # 多条链接并发抓取，缩短回复等待时间；asyncio.gather 保持原始顺序。
+        rendered_results = await asyncio.gather(
+            *(self._process_link(link, debug) for link in links)
+        )
+        results = [text for text in rendered_results if text is not None]
 
         if results:
-            delimiter = self.config.get("basic", {}).get("custom_delimiter", "\n------\n")
-            reply_text = delimiter.join(results)
+            reply_text = self._join_results(results)
             chain = self._build_message_chain(event, reply_text)
             if chain:
                 result = event.chain_result(chain)
