@@ -154,6 +154,7 @@ class BiliParser(Star):
     async def _fetch_link_data(self, link, debug: bool):
         fetch_func = self.fetch_methods.get(link.type)
         if not fetch_func:
+            logger.warning(f"[BiliParser] 未注册的链接类型: {link.type} {link.id}")
             return None, None
 
         if debug:

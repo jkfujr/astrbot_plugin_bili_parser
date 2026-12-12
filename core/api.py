@@ -8,6 +8,7 @@ from astrbot.api import logger
 import aiohttp
 from aiohttp_socks import ProxyConnector
 import asyncio
+from dataclasses import dataclass
 import hashlib
 import re
 import random
@@ -87,6 +88,15 @@ class BiliNetworkError(Exception):
         self.url = url
         self.proxy_url = proxy_url
         self.cause = cause
+
+
+@dataclass(frozen=True)
+class RedirectResult:
+    """HTTP 重定向请求的最终地址和响应状态。"""
+
+    final_url: str
+    status: int
+    redirected: bool
 
 
 class BiliAPIClient:
@@ -304,13 +314,23 @@ class BiliAPIClient:
         method: str,
         url: str,
         *,
+        headers: Optional[dict] = None,
         allow_redirects: bool = True,
         use_proxy: bool = True,
-    ) -> str:
+    ) -> RedirectResult:
         session = await self._require_session() if use_proxy else self._create_session(use_proxy=False)
         try:
-            async with session.request(method, url, allow_redirects=allow_redirects) as resp:
-                return str(resp.url)
+            async with session.request(
+                method,
+                url,
+                headers=headers,
+                allow_redirects=allow_redirects,
+            ) as resp:
+                return RedirectResult(
+                    final_url=str(resp.url),
+                    status=resp.status,
+                    redirected=bool(resp.history),
+                )
         finally:
             if not use_proxy:
                 await session.close()
@@ -360,7 +380,14 @@ class BiliAPIClient:
         message = self._network_error_text(last_error) if last_error else "B站网络请求失败。"
         raise BiliNetworkError(message, url=url, proxy_url=self._proxy_url, cause=last_error)
 
-    async def _request_url(self, method: str, url: str, *, allow_redirects: bool = True) -> str:
+    async def _request_url(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Optional[dict] = None,
+        allow_redirects: bool = True,
+    ) -> RedirectResult:
         max_attempts = self._retry_count + 1
         last_error: Optional[BaseException] = None
         for attempt in range(1, max_attempts + 1):
@@ -368,6 +395,7 @@ class BiliAPIClient:
                 return await self._request_url_once(
                     method,
                     url,
+                    headers=headers,
                     allow_redirects=allow_redirects,
                     use_proxy=True,
                 )
@@ -383,6 +411,7 @@ class BiliAPIClient:
                 return await self._request_url_once(
                     method,
                     url,
+                    headers=headers,
                     allow_redirects=allow_redirects,
                     use_proxy=False,
                 )
@@ -561,11 +590,22 @@ class BiliAPIClient:
         url = f"https://www.bilibili.com/audio/music-service-c/web/menu/info?sid={id_str}"
         return await self._get(url)
 
-    async def get_short_redir_url(self, short_id: str) -> str:
+    async def get_short_redir_url(self, short_id: str) -> Optional[RedirectResult]:
         """获取短链接跳转真实地址"""
         url = f"https://b23.tv/{short_id}"
         try:
-            return await self._request_url("HEAD", url, allow_redirects=True)
+            result = await self._request_url(
+                "GET",
+                url,
+                headers=self._build_headers(use_cookie=False),
+                allow_redirects=True,
+            )
+            if not result.redirected and not 200 <= result.status < 400:
+                logger.warning(
+                    f"[BiliParser] 短链接解析失败 {url}: HTTP {result.status}，未发生跳转"
+                )
+                return None
+            return result
         except BiliNetworkError as e:
             logger.warning(f"[BiliParser] 短链接解析失败 {url}: {e}")
-            return ""
+            return None

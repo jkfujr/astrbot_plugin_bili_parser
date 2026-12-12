@@ -8,6 +8,8 @@ import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlsplit
 
+from astrbot.api import logger
+
 from ..utils import normalize_video_id
 
 
@@ -40,11 +42,11 @@ class BiliLinkParser:
     def _compile_regex(self):
         """预编译正则表达式"""
         self.video_url_pattern = re.compile(
-            r'(?:(?:https?:)?//)?(?:www\.)?bilibili\.com/video/[^\s<>"\']+',
+            r'(?:(?:https?:)?//)?(?:(?:www|m)\.)?bilibili\.com/video/[^\s<>"\']+',
             re.I
         )
         self.card_video_url_pattern = re.compile(
-            r'(?:(?:https?:)?//)(?:www\.)?bilibili\.com/video/[^\s<>"\']+',
+            r'(?:(?:https?:)?//)(?:(?:www|m)\.)?bilibili\.com/video/[^\s<>"\']+',
             re.I
         )
 
@@ -54,8 +56,8 @@ class BiliLinkParser:
     def _build_patterns(self, force_full_url: bool):
         patterns = []
         bili_prefix = (
-            r'(?:(?:https?:)?//)(?:www\.)?bilibili\.com'
-            if force_full_url else r'bilibili\.com'
+            r'(?:(?:https?:)?//)(?:(?:www|m)\.)?bilibili\.com'
+            if force_full_url else r'(?:(?:www|m)\.)?bilibili\.com'
         )
         live_prefix = (
             r'(?:(?:https?:)?//)live\.bilibili\.com'
@@ -353,29 +355,27 @@ class BiliLinkParser:
                 yield value
 
     async def resolve_short_links(self, links: List[Link], api_client) -> List[Link]:
-        """将提取出来的短链接转换为真实链接并递归提取 (并发解析)"""
+        """将短链接转换为真实链接并提取业务链接。"""
 
-        async def process_link(link: Link, depth=0) -> List[Link]:
-            if depth > 3:
-                return [link]
-
+        async def process_link(link: Link) -> List[Link]:
             if link.type == "Short":
-                redir_url = await api_client.get_short_redir_url(link.id)
-                if redir_url:
+                redirect = await api_client.get_short_redir_url(link.id)
+                if redirect and redirect.redirected:
                     resolved = self._extract_content_links(
-                        redir_url,
+                        redirect.final_url,
                         self.card_patterns,
                         self.card_video_url_pattern,
                     )
-                    final_resolved = []
-                    for r_link in resolved:
-                        if r_link.type == "Short":
-                            sub_resolved = await process_link(r_link, depth + 1)
-                            final_resolved.extend(sub_resolved)
-                        else:
-                            final_resolved.append(r_link)
-                    if final_resolved:
-                        return final_resolved
+                    resolved = [r_link for r_link in resolved if r_link.type != "Short"]
+                    if resolved:
+                        return resolved
+                    logger.warning(
+                        f"[BiliParser] 短链接 {link.id} 跳转到不可解析地址: "
+                        f"{redirect.final_url} (HTTP {redirect.status})"
+                    )
+                    return []
+                logger.warning(f"[BiliParser] 短链接 {link.id} 未能完成有效跳转")
+                return []
             return [link]
 
         tasks = [process_link(link) for link in links]
