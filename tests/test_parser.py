@@ -148,6 +148,67 @@ def test_extracts_all_three_bili2233_share_links_in_order():
     ]
 
 
+# b23.tv/PysIyuM 实测 302 到带语言段的地址，B 站会按访问者地区/语言生成本地化路径
+BILI_LOCALIZED_SHARE_URL = (
+    "https://www.bilibili.com/ja/video/BV1Xw411J7X5/?"
+    "buvid=Y049BE087DAD9C504EAC97C7909033CED47E&share_source=COPY&unique_k=PysIyuM"
+)
+BILI_LOCALIZED_SHARE_MESSAGE = (
+    "【大叔牌刷沙机+区块加载器，逐步分享，外加自动关机小装置 java MC 1.20 "
+    "还可刷铁砧，刷混凝土粉末，刷砂砾-ビリビリ】 https://b23.tv/PysIyuM"
+)
+
+
+def test_extracts_localized_video_url_from_short_link_redirect_target():
+    parser = make_parser()
+
+    assert parser.extract_links(BILI_LOCALIZED_SHARE_URL) == [
+        Link("Video", "BV1Xw411J7X5")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.bilibili.com/ja/video/BV1Xw411J7X5/", Link("Video", "BV1Xw411J7X5")),
+        ("https://www.bilibili.com/en/video/BV1Xw411J7X5/", Link("Video", "BV1Xw411J7X5")),
+        ("https://www.bilibili.com/zh-Hans/video/BV1Xw411J7X5/", Link("Video", "BV1Xw411J7X5")),
+        ("https://m.bilibili.com/ja/video/av170001", Link("Video", "av170001")),
+        ("https://www.bilibili.com/ja/opus/1234043764615413778", Link("Opus", "1234043764615413778")),
+        ("https://www.bilibili.com/en/bangumi/play/ep12345", Link("BangumiEp", "ep12345")),
+        ("https://www.bilibili.com/ja/bangumi/play/ss12345", Link("BangumiSs", "ss12345")),
+        ("https://www.bilibili.com/ja/bangumi/media/md28228376", Link("BangumiMd", "md28228376")),
+        ("https://www.bilibili.com/ja/read/cv67890", Link("Article", "67890")),
+        ("https://www.bilibili.com/zh-Hans/space/12345", Link("Space", "12345")),
+        ("https://www.bilibili.com/ja/audio/au12345", Link("Audio", "12345")),
+        ("https://live.bilibili.com/ja/h5/12345", Link("Live", "12345")),
+        ("https://space.bilibili.com/en/12345", Link("Space", "12345")),
+    ],
+)
+def test_extracts_localized_bili_urls(url, expected):
+    parser = make_parser(audio_full_url=True)
+
+    assert parser.extract_links(url) == [expected]
+
+
+def test_card_extracts_localized_video_url():
+    parser = make_parser()
+
+    assert parser.extract_card_links(
+        {"meta": {"detail_1": {"qqdocurl": BILI_LOCALIZED_SHARE_URL}}}
+    ) == [Link("Video", "BV1Xw411J7X5")]
+
+
+def test_extracts_localized_video_comment_link():
+    parser = make_parser()
+
+    links = parser.extract_links(
+        "https://www.bilibili.com/ja/video/BV1Xw411J7X5/?comment_root_id=987654321"
+    )
+
+    assert links == [Link("VideoComment", "BV1Xw411J7X5", {"root_id": "987654321"})]
+
+
 def test_card_extracts_bili2233_share_link():
     parser = make_parser()
 
@@ -456,6 +517,35 @@ async def test_short_link_resolution_forwards_share_host_to_api():
 
     assert links == [Link("Video", "BV1aNywzXENj")]
     assert seen == [("1M5JN2h", "bili2233.cn")]
+
+
+@pytest.mark.asyncio
+async def test_short_link_redirect_to_localized_path_is_resolved():
+    parser = make_parser()
+
+    class APIClient:
+        async def get_short_redir_url(self, link_id, host=""):
+            assert (link_id, host) == ("PysIyuM", "b23.tv")
+            return RedirectResult(BILI_LOCALIZED_SHARE_URL, 200, True)
+
+    links = await parser.resolve_short_links(
+        [Link("Short", "PysIyuM", {"host": "b23.tv"})],
+        APIClient(),
+    )
+
+    assert links == [Link("Video", "BV1Xw411J7X5")]
+
+
+@pytest.mark.asyncio
+async def test_message_flow_resolves_b23tv_short_link_redirecting_to_localized_path():
+    api_client = FakeShortLinkClient({"PysIyuM": BILI_LOCALIZED_SHARE_URL})
+    plugin = make_message_plugin(api_client=api_client)
+    event = FakeEvent(BILI_LOCALIZED_SHARE_MESSAGE, [], {})
+
+    links = await plugin._extract_event_links(event, debug=False)
+
+    assert links == [Link("Video", "BV1Xw411J7X5")]
+    assert api_client.calls == [("PysIyuM", "b23.tv")]
 
 
 @pytest.mark.asyncio

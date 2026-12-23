@@ -20,6 +20,11 @@ SHORT_LINK_DEFAULT_HOST = "b23.tv"
 # 短链编码：仅字母数字，避免把路径穿越或查询串当作编码
 SHORT_LINK_CODE_PATTERN = r"[0-9a-zA-Z]+"
 
+# B 站会按访问者语言/地区把站内路径本地化（短链跳转实测会得到 /ja/video/BV...），
+# 语言段为 2 字母主标签加可选的脚本/地区子标签（如 zh-Hans、pt-BR），也可以缺省。
+BILI_LOCALE_PATH_PATTERN = r"(?:\/[a-zA-Z]{2}(?:-[a-zA-Z]{2,4})?)?"
+_BILI_LOCALE_SEGMENT_RE = re.compile(r"^[a-zA-Z]{2}(?:-[a-zA-Z]{2,4})?$")
+
 
 class Link:
     def __init__(self, type_: str, id_: str, params: Optional[Dict[str, str]] = None):
@@ -50,11 +55,15 @@ class BiliLinkParser:
     def _compile_regex(self):
         """预编译正则表达式"""
         self.video_url_pattern = re.compile(
-            r'(?:(?:https?:)?//)?(?:(?:www|m)\.)?bilibili\.com/video/[^\s<>"\']+',
+            r'(?:(?:https?:)?//)?(?:(?:www|m)\.)?bilibili\.com'
+            + BILI_LOCALE_PATH_PATTERN
+            + r'/video/[^\s<>"\']+',
             re.I
         )
         self.card_video_url_pattern = re.compile(
-            r'(?:(?:https?:)?//)(?:(?:www|m)\.)?bilibili\.com/video/[^\s<>"\']+',
+            r'(?:(?:https?:)?//)(?:(?:www|m)\.)?bilibili\.com'
+            + BILI_LOCALE_PATH_PATTERN
+            + r'/video/[^\s<>"\']+',
             re.I
         )
 
@@ -63,18 +72,19 @@ class BiliLinkParser:
 
     def _build_patterns(self, force_full_url: bool):
         patterns = []
+        # 各前缀后的 BILI_LOCALE_PATH_PATTERN 允许可选的本地化语言段
         bili_prefix = (
             r'(?:(?:https?:)?//)(?:(?:www|m)\.)?bilibili\.com'
             if force_full_url else r'(?:(?:www|m)\.)?bilibili\.com'
-        )
+        ) + BILI_LOCALE_PATH_PATTERN
         live_prefix = (
             r'(?:(?:https?:)?//)live\.bilibili\.com'
             if force_full_url else r'live\.bilibili\.com'
-        )
+        ) + BILI_LOCALE_PATH_PATTERN
         space_prefix = (
             r'(?:(?:https?:)?//)space\.bilibili\.com'
             if force_full_url else r'space\.bilibili\.com'
-        )
+        ) + BILI_LOCALE_PATH_PATTERN
         short_prefix = r'(?:(?:https?:)?//)' if force_full_url else ''
 
         def use_full_url(section: str) -> bool:
@@ -276,7 +286,10 @@ class BiliLinkParser:
             parsed_url = "https://" + parsed_url
 
         parsed = urlsplit(parsed_url)
-        path_parts = parsed.path.strip("/").split("/")
+        path_parts = [part for part in parsed.path.split("/") if part]
+        # 跳过 B 站自动附加的本地化语言段（/ja/video/...、/zh-Hans/video/...）
+        if path_parts and _BILI_LOCALE_SEGMENT_RE.match(path_parts[0]):
+            path_parts = path_parts[1:]
         if len(path_parts) < 2 or path_parts[0].lower() != "video":
             return None
 
