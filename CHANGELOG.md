@@ -1,9 +1,12 @@
-- [更新日志(简体中文)](#chinese)
-- [Changelog(English)](#english)
+# 更新日志
 
-<a id="chinese"></a>
+## 未发布
 
-## What's Changed
+### 修复
+
+- 兼容 B 站本地化语言路径（`/ja/video/BV...`、`/en/bangumi/play/ep...`、`/zh-Hans/...` 等）：b23.tv 短链跳转后会得到带语言段的地址，原规则要求 `bilibili.com/video/...` 导致提取为空、不产生回复；现视频、番剧、动态、专栏、音频、空间、直播间链接与评论链接均可识别。
+
+## v0.0.4
 
 ### 新增
 
@@ -36,9 +39,17 @@
 - 未注册的链接类型输出告警日志，便于定位链接类型与配置不匹配的问题。
 - 补充链接提取、短链跳转、并发渲染与模板异常等场景的单元测试（共 49 项），测试改用临时 `ASTRBOT_ROOT` 运行，不再在插件仓库生成 `data` 运行时目录。
 
-<a id="english"></a>
+---
 
-## What's Changed (EN)
+# Changelog (English)
+
+## Unreleased
+
+### Bug Fixes
+
+- Support Bilibili's localized URL paths (`/ja/video/BV...`, `/en/bangumi/play/ep...`, `/zh-Hans/...`, etc.): short links now redirect to paths carrying a locale segment, which the previous rules did not match (`bilibili.com/video/...`), resulting in empty extraction and no reply. Video, bangumi, dynamic, article, audio, space, live room links and comment links are all recognized again.
+
+## v0.0.4
 
 ### New Features
 
