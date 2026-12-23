@@ -21,7 +21,7 @@ from .utils.remote_image import enable_remote_image_delivery
 TEMPLATE_RENDER_ERROR_TEXT = "[模板解析失败] 请检查插件回复模板配置。"
 
 
-@register("astrbot_plugin_bili_parser", "BiliParser", "Bilibili Link Parser Plugin", "0.0.4", "https://github.com/jkfujr/astrbot_plugin_bili_parser")
+@register("astrbot_plugin_bili_parser", "BiliParser", "Bilibili Link Parser Plugin", "0.0.5", "https://github.com/jkfujr/astrbot_plugin_bili_parser")
 class BiliParser(Star):
     def __init__(self, context: Context, config: Dict[str, Any]):
         super().__init__(context)
